@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Weather Multiverse Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100;200;300;400;500;600;700&display=swap');
+        :root { --ios-blur: blur(40px); --ios-glass: rgba(255, 255, 255, 0.15); }
+        body { background-color: #000; color: #fff; font-family: 'Inter', -apple-system, sans-serif; margin: 0; overflow: hidden; -webkit-font-smoothing: antialiased; }
+        
+        #main-view { display: flex; transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1); height: 100vh; }
+        .page { width: 100vw; flex-shrink: 0; height: 100vh; overflow-y: auto; padding-top: 60px; padding-bottom: 140px; }
+        
+        /* Gradients */
+        .bg-day { background: linear-gradient(to bottom, #4faaff 0%, #87c5ff 100%); }
+        .bg-night { background: linear-gradient(to bottom, #111d35 0%, #1e3a5f 100%); }
+        .bg-ton { background: radial-gradient(circle at 50% 10%, #2c1605 0%, #000 85%); }
+        .bg-kelt { background: linear-gradient(180deg, #1e1b4b 0%, #92400e 100%); }
+
+        /* Sections */
+        .ios-card { margin: 15px; background: var(--ios-glass); backdrop-filter: var(--ios-blur); border-radius: 16px; padding: 15px; border: 0.5px solid rgba(255,255,255,0.1); }
+        .hourly-scroll { display: flex; overflow-x: auto; gap: 25px; scrollbar-width: none; padding: 10px 0; }
+        .daily-row { display: grid; grid-template-columns: 50px 40px 1fr 30px 30px; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 0.5px solid rgba(255,255,255,0.1); }
+        .temp-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.2); position: relative; width: 100%; }
+        .temp-indicator { position: absolute; height: 100%; border-radius: 2px; background: linear-gradient(to right, #ffcc00, #ff9500); width: 60%; left: 20%; }
+
+        /* Map View Overlay */
+        #map-view { position: fixed; inset: 0; z-index: 2000; background: #1a1a1a; transform: translateY(100%); transition: transform 0.5s cubic-bezier(0.2, 1, 0.3, 1); }
+        #map-view.active { transform: translateY(0); }
+        #map-canvas { height: 100%; width: 100%; }
+        .map-header { position: absolute; top: 50px; left: 15px; right: 15px; z-index: 2001; display: flex; justify-content: space-between; }
+        
+        .overlay-view { position: fixed; inset: 0; z-index: 1000; background: #000; transform: translateY(100%); transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1); }
+        .overlay-view.active { transform: translateY(0); }
+        .nav-bar { position: fixed; bottom: 0; width: 100%; padding: 20px 25px 45px; display: flex; justify-content: space-between; items-center; background: linear-gradient(to top, rgba(0,0,0,0.4), transparent); backdrop-filter: blur(10px); z-index: 500; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; opacity: 0.3; }
+        .dot.active { opacity: 1; }
+    </style>
+</head>
+<body>
+
+    <div id="main-view"></div>
+
+    <div class="nav-bar">
+        <button onclick="openMap()" class="opacity-90"><svg width="24" height="24" fill="white" viewBox="0 0 24 24"><path d="M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"/></svg></button>
+        <div id="dot-container" class="flex gap-2"></div>
+        <button onclick="toggleList(true)" class="opacity-90"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+    </div>
+
+    <div id="map-view">
+        <div class="map-header">
+            <button onclick="closeMap()" class="bg-black/50 backdrop-blur-md px-4 py-2 rounded-full font-semibold">Done</button>
+            <div class="bg-black/50 backdrop-blur-md px-4 py-2 rounded-full font-semibold">Precipitation</div>
+        </div>
+        <div id="map-canvas"></div>
+    </div>
+
+    <div id="list-view" class="overlay-view p-5 pt-12 overflow-y-auto no-scrollbar">
+        <h2 class="text-[34px] font-bold mb-6">Weather</h2>
+        <div id="city-list" class="space-y-4"></div>
+        <button onclick="toggleList(false)" class="w-full text-blue-400 font-semibold py-10">Done</button>
+    </div>
+
+    <script>
+        const locations = [
+            { name: "Las Vegas", lat: 36.17, lon: -115.14, temp: "68°", cond: "Mostly Clear", theme: "bg-day", locked: true },
+            { name: "TON-618", lat: 0, lon: 0, temp: "100M°", cond: "Storms", theme: "bg-ton", locked: true },
+            { name: "KELT-9b", lat: 10, lon: 10, temp: "7.8k°", cond: "Iron Rain", theme: "bg-kelt", locked: true }
+        ];
+
+        let currentPage = 0;
+        let map;
+
+        function render() {
+            const container = document.getElementById('main-view');
+            container.innerHTML = locations.map(loc => `
+                <div class="page ${loc.theme} no-scrollbar">
+                    <div class="text-center mb-8">
+                        <h1 class="text-[34px] font-normal">${loc.name}</h1>
+                        <p class="text-[96px] font-thin leading-tight">${loc.temp}</p>
+                        <p class="text-[20px] font-medium opacity-90">${loc.cond}</p>
+                        <p class="text-[20px] font-medium">H:75° L:58°</p>
+                    </div>
+
+                    <div class="ios-card">
+                        <div class="text-[13px] font-semibold opacity-50 mb-3 uppercase tracking-wider">Hourly Forecast</div>
+                        <div class="hourly-scroll">
+                            ${[...Array(12)].map((_, i) => `
+                                <div class="text-center flex-shrink-0">
+                                    <p class="text-[15px] font-medium">${i === 0 ? 'Now' : (i+12)%12 || 12}</p>
+                                    <div class="my-2">☀️</div>
+                                    <p class="text-[19px] font-medium">${loc.temp}</p>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <div class="ios-card">
+                        <div class="text-[13px] font-semibold opacity-50 mb-3 uppercase tracking-wider flex items-center gap-2">
+                            <svg width="14" height="14" fill="currentColor" viewBox="0 0 16 16"><path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5z"/></svg>
+                            10-Day Forecast
+                        </div>
+                        ${['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => `
+                            <div class="daily-row">
+                                <span class="font-medium text-[17px]">${day}</span>
+                                <span>☀️</span>
+                                <div class="temp-bar"><div class="temp-indicator"></div></div>
+                                <span class="opacity-60 text-[17px]">58°</span>
+                                <span class="font-medium text-[17px]">75°</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `).join('');
+            
+            document.getElementById('dot-container').innerHTML = locations.map((_, i) => `<div class="dot ${i === currentPage ? 'active' : ''}"></div>`).join('');
+            
+            const cityList = document.getElementById('city-list');
+            cityList.innerHTML = locations.map((loc, i) => `
+                <div class="h-28 rounded-2xl ${loc.theme} p-5 flex justify-between items-center" onclick="goToPage(${i})">
+                    <div><p class="text-[22px] font-bold">${loc.name}</p><p class="text-[15px] font-medium opacity-80">${loc.locked ? 'My Location' : 'Online'}</p></div>
+                    <div class="text-right"><p class="text-[44px] font-light">${loc.temp}</p><p class="text-[13px] font-medium opacity-80">H:75° L:58°</p></div>
+                </div>
+            `).join('');
+        }
+
+        function openMap() {
+            const loc = locations[currentPage];
+            document.getElementById('map-view').classList.add('active');
+            if (!map) {
+                map = L.map('map-canvas', { zoomControl: false }).setView([loc.lat, loc.lon], 10);
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                    attribution: '&copy; OpenStreetMap'
+                }).addTo(map);
+            } else {
+                map.setView([loc.lat, loc.lon], 10);
+            }
+        }
+
+        function closeMap() { document.getElementById('map-view').classList.remove('active'); }
+        function goToPage(index) { currentPage = index; document.getElementById('main-view').style.transform = `translateX(-${index * 100}vw)`; render(); toggleList(false); }
+        function toggleList(state) { document.getElementById('list-view').classList.toggle('active', state); }
+
+        render();
+    </script>
+</body>
+</html>
